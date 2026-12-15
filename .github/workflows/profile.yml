@@ -1,0 +1,70 @@
+name: Refresh profile
+
+on:
+  schedule:
+    - cron: "17 21 * * *" # 02:17 in Karachi
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["scripts/**", ".github/workflows/profile.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile
+  cancel-in-progress: false
+
+jobs:
+  snake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: Platane/snk/svg-only@v3
+        with:
+          github_user_name: ${{ github.repository_owner }}
+          outputs: |
+            dist/snake-dark.svg?color_snake=#d6ff0b&color_dots=#1f1f1f,#3d4710,#6f8a0a,#a3c70a,#d6ff0b
+            dist/snake-light.svg?color_snake=#151515&color_dots=#ebedf0,#d8ec8a,#b5d43a,#8fb012,#5c7300
+
+      - name: Publish to the output branch
+        working-directory: dist
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b output
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -qm "Draw the contribution snake"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" output
+
+  cards:
+    runs-on: ubuntu-latest
+    env:
+      # A fine-grained token with read-only Contents access to all of your repositories.
+      # Without it the cards stay as committed, because the default token only sees public repositories.
+      GH_TOKEN: ${{ secrets.STATS_TOKEN }}
+    steps:
+      - name: Check for STATS_TOKEN
+        if: env.GH_TOKEN == ''
+        run: echo "::notice::Add a STATS_TOKEN secret to refresh the stats cards. Until then they stay as committed."
+
+      - uses: actions/checkout@v7
+        if: env.GH_TOKEN != ''
+
+      - uses: actions/setup-node@v7
+        if: env.GH_TOKEN != ''
+        with:
+          node-version: 24
+
+      - name: Draw the cards
+        if: env.GH_TOKEN != ''
+        run: node scripts/build-cards.mjs
+
+      - name: Commit changed cards
+        if: env.GH_TOKEN != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets
+          git diff --cached --quiet || { git commit -qm "Refresh the stats cards" && git push -q; }
